@@ -72,6 +72,7 @@ export const infra: InfraDescriptor<Config> = {
     })) as unknown as InfraValue,
     ttl_policies: [
       { collection: "statsHours", field: "expiresAt" },
+      { collection: "statsProjectHours", field: "expiresAt" },
       // The durable KV facet (`store.kv`): expired documents are deleted up to a day late.
       { collection: "kv", field: "expireAt" },
     ],

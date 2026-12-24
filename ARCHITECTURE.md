@@ -491,7 +491,9 @@ CF Cron Triggers, Cloud Scheduler) or an in-process timer on the standalone plat
    (GF-a to GF-d, [GRAFANA_PLAN](.agents-docs/LTM/grafana.md#historical-sources)): the organization issue list (Sentry's `limit=10000` served as
    100, zone-less times read as UTC), a Discover-style events table (`/organizations/{org}/events/`: one project,
    fixed columns and tags, the events filter grammar) and `events-stats` as `count()` per issue from the per-issue
-   hourly counters. What it cannot answer exactly (a project-wide count, aggregates, other y-axes) is refused with a
+   hourly counters, or project-wide from a 16-way sharded project counter written in the same atomic operation
+   (`IssueStatsRepo.projectSeries`; reads sum the shards, `projectStatsShard(issueId)` picks the shard; it counts from
+   the version that introduced it). What it cannot answer exactly (aggregates, other y-axes) is refused with a
    `detail` the panel shows. Errtraq's own Grafana data source (`packages/grafana-datasource`, plugin id
    `moriyoshi-errtraq-datasource`, [GRAFANA_PLUGIN_PLAN](.agents-docs/LTM/grafana.md#historical-sources)) calls those same routes from a Go backend
    (grafana-plugin-sdk-go) and can forward the signed-in Grafana user's token (`oauthPassThru`): a present user's

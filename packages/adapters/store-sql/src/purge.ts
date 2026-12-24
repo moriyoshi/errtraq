@@ -4,6 +4,7 @@ import type {
   PurgeFamily,
 } from "@moriyoshi/errtraq-core";
 import type { SqlStoreDialect } from "./dialect.js";
+import { PROJECT_STATS_IDS } from "./project-stats.js";
 import type { SqlDatabase } from "./schema.js";
 
 export interface SqlPurgeOptions {
@@ -115,6 +116,12 @@ export function sqlPurge({
             .execute();
       },
     );
+    // The project-wide counter shards (reserved issue ids) are not issues and not counted.
+    await db
+      .deleteFrom("issue_stats_hourly")
+      .where("project_id", "=", projectId)
+      .where("issue_id", "in", [...PROJECT_STATS_IDS])
+      .execute();
     return { deleted, more: () => exists("issues", projectId) };
   }
   async function purgeBundles(projectId: ProjectId, limit: number) {

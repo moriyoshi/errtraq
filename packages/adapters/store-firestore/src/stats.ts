@@ -11,6 +11,8 @@ import {
   DAY_MS,
   FACET_KEYS,
   HOUR_MS,
+  PROJECT_STATS_SHARDS,
+  projectStatsShard,
   STATS_RETENTION_DAYS,
 } from "@moriyoshi/errtraq-core/store";
 import {
@@ -20,11 +22,25 @@ import {
   type Transaction,
   type Write,
 } from "@moriyoshi/errtraq-firestore-rest";
-import { field, naturalKey, pageQuery } from "./base.js";
+import { field, naturalKey, pageQuery, segment } from "./base.js";
 import { issuePath } from "./issues.js";
+
+const projectParent = (project: string) => `projects/${segment(project)}`;
 
 export const bucketPath = (project: string, issue: string, hour: string) =>
   `${issuePath(project, issue)}/statsHours/${hour}`;
+/**
+ * The project-wide counter: one document per (shard, hour) in `statsProjectHours` under the
+ * project, never under an issue. A separate collection keeps per-issue reads and the issue
+ * subcollection walks untouched, and has its own TTL policy. Sharded by the issue id (core's
+ * `projectStatsShard`) because Firestore sustains about one write per second per document.
+ */
+export const PROJECT_HOURS_COLLECTION = "statsProjectHours";
+export const projectBucketPath = (
+  project: string,
+  shard: number,
+  hour: string,
+) => `${projectParent(project)}/${PROJECT_HOURS_COLLECTION}/${shard}|${hour}`;
 export const facetPath = async (
   project: string,
   issue: string,
@@ -35,9 +51,20 @@ export const facetPath = async (
 export const totalPath = (project: string, issue: string, key: string) =>
   `${issuePath(project, issue)}/statsFacetTotals/${key}`;
 
-/** 10 events + issue + pointer + 10 hours + 70 values + 7 totals = 99 writes. */
+/**
+ * 10 events + issue + pointer + 10 hours + 10 project-hour shard documents (a group is one
+ * issue, so one shard and at most one document per distinct hour) + 70 values + 7 totals
+ * = 109 writes.
+ */
 export const MAX_RECORD_WRITES =
-  10 + 1 + 1 + 10 + 10 * FACET_KEYS.length + FACET_KEYS.length;
+  10 + 1 + 1 + 10 + 10 + 10 * FACET_KEYS.length + FACET_KEYS.length;
+
+const expiresAtOf = (hour: string) =>
+  new FsTimestamp(
+    new Date(
+      Date.parse(hour) + STATS_RETENTION_DAYS * DAY_MS + HOUR_MS,
+    ).toISOString(),
+  );
 
 export async function statsWrites(
   tx: Transaction,
@@ -48,17 +75,20 @@ export async function statsWrites(
   const writes: Write[] = increments.hours.map(({ hour, count }) => ({
     kind: "set",
     path: bucketPath(project, issue, hour),
-    fields: encodeFields({
-      hour,
-      expiresAt: new FsTimestamp(
-        new Date(
-          Date.parse(hour) + STATS_RETENTION_DAYS * DAY_MS + HOUR_MS,
-        ).toISOString(),
-      ),
-    }),
+    fields: encodeFields({ hour, expiresAt: expiresAtOf(hour) }),
     mask: ["hour", "expiresAt"],
     increments: [{ field: "count", by: count }],
   }));
+  // The project-wide counter, aggregated per (shard, hour) like the buckets above.
+  const shard = projectStatsShard(issue as never);
+  for (const { hour, count } of increments.hours)
+    writes.push({
+      kind: "set",
+      path: projectBucketPath(project, shard, hour),
+      fields: encodeFields({ shard, hour, expiresAt: expiresAtOf(hour) }),
+      mask: ["shard", "hour", "expiresAt"],
+      increments: [{ field: "count", by: count }],
+    });
   const paths = await Promise.all(
     increments.facets.map((f) => facetPath(project, issue, f.key, f.value)),
   );
@@ -175,6 +205,37 @@ export function statsRepository(client: FirestoreClient): IssueStatsRepo {
         buckets: rows.get(issueId) ?? [],
       }));
     },
+    async projectSeries(project, range) {
+      assertStatsRange([], range);
+      if (range.from === range.to) return [];
+      // One single-field range query over every shard (no composite index); at most
+      // 16 shards x 31 days x 24 hours documents.
+      const docs = await client.runQuery({
+        parent: projectParent(project),
+        collection: PROJECT_HOURS_COLLECTION,
+        where: [
+          {
+            field: "hour",
+            op: "GREATER_THAN_OR_EQUAL",
+            value: { stringValue: range.from },
+          },
+          { field: "hour", op: "LESS_THAN", value: { stringValue: range.to } },
+        ],
+        orderBy: [{ field: "hour", direction: "ASC" }],
+        limit: PROJECT_STATS_SHARDS * (STATS_RETENTION_DAYS * 24 + 1),
+      });
+      const sums = new Map<string, number>();
+      for (const doc of docs) {
+        const hour = field(doc, "hour");
+        if (typeof hour !== "string")
+          throw new Error("Invalid statistics hour");
+        sums.set(hour, (sums.get(hour) ?? 0) + numberField(doc, "count"));
+      }
+      return [...sums]
+        .filter(([, count]) => count > 0)
+        .sort((a, b) => (a[0] < b[0] ? -1 : 1))
+        .map(([hour, count]) => ({ hour: hour as Timestamp, count }));
+    },
     async tagFacets(project, issue, options) {
       assertFacetLimit(options.limit);
       const docs = await client.batchGet(
@@ -199,6 +260,8 @@ export function statsRepository(client: FirestoreClient): IssueStatsRepo {
       );
     },
     tagValues,
+    // TTL expiry: Firestore deletes per-issue and project-wide buckets alike (both carry
+    // `expiresAt`), so there is nothing to sweep.
     async deleteBefore() {
       return { deleted: 0, hasMore: false };
     },

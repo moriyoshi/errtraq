@@ -30,7 +30,12 @@ import {
   queryIndex,
   s,
 } from "./repository-base.js";
-import { bucketKey, facetTotalsKey, facetValueKey } from "./stats.js";
+import {
+  bucketKey,
+  facetTotalsKey,
+  facetValueKey,
+  projectBucketKeys,
+} from "./stats.js";
 
 /*
  * Project purge (`ActiveStore.purge.deleteFamily`). Every family is reached through a Query of a
@@ -40,7 +45,9 @@ import { bucketKey, facetTotalsKey, facetValueKey } from "./stats.js";
  * and peeks for one more to answer `hasMore`.
  *
  *   issues    GSI4 `issue-last`  ISSUE|p|<status> (3 partitions)  -> IS|p|i, then per issue:
- *             Query HB|p|i, Query FV|p|i|<key> (7 keys), FT|p|i, ISSUEID|i pointer, then the row
+ *             Query HB|p|i, Query FV|p|i|<key> (7 keys), FT|p|i, ISSUEID|i pointer, then the row;
+ *             on the final call (hasMore false) also the 16 reserved project-counter partitions
+ *             HB|p|~0..~15 (no issue row names them; they are not counted in `deleted`)
  *   releases  GSI7 `entity-list` ENTITY|releases|p                -> REL|p|r, RELEASE|p|<version>
  *   bundles   GSI3 pending-bundles|p, GSI7 bundles-deleting|p, and GSI7 bundles|p|<release> for
  *             every release of GSI7 releases|p                    -> BUNDLE|p|b (+ CHUNK| items),
@@ -253,7 +260,17 @@ export function purgeRepository(d: Driver): ProjectPurgeRepo {
       d,
       rows.map(({ issue }) => primary(issueKey(project, issue.id))),
     );
-    return { deleted: rows.length, hasMore: more && rows.length > 0 };
+    const hasMore = more && rows.length > 0;
+    if (!hasMore)
+      await deleteKeys(
+        d,
+        (
+          await Promise.all(
+            projectBucketKeys(project).map((pk) => partitionKeys(d, pk)),
+          )
+        ).flat(),
+      );
+    return { deleted: rows.length, hasMore };
   }
 
   async function releases(project: string, limit: number) {

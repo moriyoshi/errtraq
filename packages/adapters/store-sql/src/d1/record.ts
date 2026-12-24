@@ -7,6 +7,7 @@ import {
   type RecordInput,
   type RecordResult,
 } from "@moriyoshi/errtraq-core";
+import { projectStatsId } from "../project-stats.js";
 import type { D1Binding } from "./kysely.js";
 
 const pk = (...parts: string[]) => JSON.stringify(parts);
@@ -122,8 +123,18 @@ export async function recordD1(
         occurrence.receivedAt,
       );
   });
+  // The project counter shard's bucket, one statement per record (the trigger writes the
+  // per-issue bucket); a record that was not inserted (a duplicate) adds nothing.
+  const projectStats = group.map(({ event }, ordinal) =>
+    db
+      .prepare(
+        `INSERT INTO issue_stats_hourly SELECT ?,?,hour,1 FROM d1_record WHERE batch=? AND ordinal=? AND inserted=1 ON CONFLICT(project_id,issue_id,hour) DO UPDATE SET count=count+1`,
+      )
+      .bind(event.projectId, projectStatsId(event.issueId), batchId, ordinal),
+  );
   const result = await db.batch([
     ...inputs,
+    ...projectStats,
     db
       .prepare(
         "SELECT r.inserted,r.is_new,r.is_regression,i.data FROM d1_record r JOIN events e ON e.pk=r.event_pk JOIN issues i ON i.pk=json_array(e.project_id,e.issue_id) WHERE r.batch=? ORDER BY r.ordinal",

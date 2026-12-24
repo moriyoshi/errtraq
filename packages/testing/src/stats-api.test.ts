@@ -317,3 +317,55 @@ describe("tag routes", () => {
     expect([caps.issueStats, caps.tagFacets]).toEqual([false, false]);
   });
 });
+
+describe("events-stats project-wide count", () => {
+  const url = (
+    c: Awaited<ReturnType<typeof setup>>,
+    extra: string,
+    from = "2024-03-10T09:00:00Z",
+    to = "2024-03-10T13:00:00Z",
+  ) =>
+    `/api/0/organizations/org/events-stats/?yAxis=count()&start=${from}&end=${to}&project=${c.projectId}${extra}`;
+  type Body = { data: [number, [{ count: number }]][] };
+  const counts = async (response: Response) =>
+    ((await response.json()) as Body).data.map(([, [cell]]) => cell.count);
+
+  it("equals the sum of two issues' series on the same hourly timestamps", async () => {
+    const c = await setup();
+    await c.record("i1", "2024-03-10T10:10:00.000Z");
+    await c.record("i1", "2024-03-10T11:10:00.000Z");
+    await c.record("i2", "2024-03-10T11:20:00.000Z");
+    const total = await c.get(url(c, ""));
+    expect(total.status).toBe(200);
+    const body = (await total.clone().json()) as Body;
+    expect(body.data.map(([t]) => t)).toEqual(
+      [9, 10, 11, 12].map((h) => Date.UTC(2024, 2, 10, h) / 1000),
+    );
+    const one = await counts(await c.get(url(c, "&query=issue:i1")));
+    const two = await counts(await c.get(url(c, "&query=issue:i2")));
+    expect(await counts(total)).toEqual([0, 1, 2, 0]);
+    expect(await counts(await c.get(url(c, "")))).toEqual(
+      one.map((n, i) => n + (two[i] ?? 0)),
+    );
+  });
+
+  it("answers zero buckets for a range with no events", async () => {
+    const c = await setup();
+    await c.record("i1", "2024-03-10T10:10:00.000Z");
+    expect(
+      await counts(
+        await c.get(url(c, "", "2024-03-01T00:00:00Z", "2024-03-01T03:00:00Z")),
+      ),
+    ).toEqual([0, 0, 0]);
+  });
+
+  it("is still refused on a store without issue statistics", async () => {
+    const c = await setup(false);
+    await c.record("i1", "2024-03-10T10:10:00.000Z");
+    const response = await c.get(url(c, ""));
+    expect(response.status).toBe(400);
+    expect((await response.json()).detail).toMatch(
+      /not supported by this store/,
+    );
+  });
+});

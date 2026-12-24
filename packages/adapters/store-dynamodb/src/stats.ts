@@ -13,7 +13,9 @@ import {
   DAY_MS,
   FACET_KEYS,
   InvalidCursorError,
+  PROJECT_STATS_SHARDS,
   pageLimit,
+  projectStatsShard,
   STATS_RETENTION_DAYS,
 } from "@moriyoshi/errtraq-core/store";
 import { DynamoStoreError } from "./errors.js";
@@ -33,9 +35,18 @@ import {
  * UI-d item types, all in the single table (see DYNAMODB_DESIGN.md, "Statistics items"):
  *
  *   hourly buckets   PK HB|project|issue          SK YYYY-MM-DD   attrs h00..h23 (N), ttlEpoch (N)
+ *   project buckets  PK HB|project|~<n>           SK YYYY-MM-DD   same attributes, n = 0..15
  *   facet value      PK FV|project|issue|key      SK component(value)
  *                    attrs count (N), val (S), GSI13PK = PK, GSI13SK = countSort|component(value)
  *   facet totals     PK FT|project|issue          SK DATA         attrs v0..v6 (N), c0..c6 (N)
+ *
+ * Project-wide buckets (`projectSeries`) reuse the item shape under a RESERVED issue segment
+ * `~<n>`, n = `projectStatsShard(issueId)`. Every real key component is lowercase hex followed
+ * by `!` (see `component`), so a segment starting with `~` can never equal an issue's; the
+ * reserved partitions share the `HB|` prefix and so the IAM LeadingKeys conditions. The counter
+ * is sharded over 16 items per day (no hot item); a record call adds to ONE shard per distinct
+ * day, because a group is single-issue. They carry `ttlEpoch` like the per-issue buckets, so the
+ * store stays `expiry: "ttl"` and `deleteBefore` stays a no-op for both.
  *
  * Counters change only inside the record transaction. Day items (one per issue and UTC day)
  * pack the 24 hourly counters, so a 30-day read is at most 31 items per issue.
@@ -43,6 +54,16 @@ import {
 const GSI = "facet-count";
 export const bucketKey = (project: string, issue: string) =>
   partition("HB", project, issue);
+/** Reserved partition of one shard of the project-wide hourly counter. */
+export const projectBucketKey = (project: string, shard: number) => {
+  if (!Number.isInteger(shard) || shard < 0 || shard >= PROJECT_STATS_SHARDS)
+    throw new RangeError("Invalid project stats shard");
+  return `${partition("HB", project)}|~${shard}`;
+};
+export const projectBucketKeys = (project: string) =>
+  Array.from({ length: PROJECT_STATS_SHARDS }, (_, n) =>
+    projectBucketKey(project, n),
+  );
 export const facetValueKey = (project: string, issue: string, key: string) =>
   partition("FV", project, issue, key);
 export const facetTotalsKey = (project: string, issue: string) =>
@@ -76,8 +97,10 @@ export interface StatsPlan {
 /**
  * The counter actions of one record transaction, built from the increments of the events
  * that are really being inserted. One action per distinct day, per distinct (key, value) and
- * one for the per-key totals: at most 9 actions for a one-event call and 1 + 8m for m <= 10
- * events (D <= m days, F <= 7m values, one totals item).
+ * one for the per-key totals, plus one project-shard action per distinct day (a group is
+ * single-issue, so one shard): at most 10 actions for a one-event call and 1 + 9m for m <= 10
+ * events (D <= m days twice, F <= 7m values, one totals item; F is at most 5 + 6m in practice
+ * as only five levels exist, so the widest group is 98 of the 100 transaction actions).
  *
  * Facet value items need a count guard because their GSI sort key embeds the count, which
  * DynamoDB cannot compute inside the update: a strong BatchGetItem reads the current counts,
@@ -116,6 +139,19 @@ export async function planStats(
       Update: {
         TableName: d.table,
         Key: primary(bucketKey(projectId, issueId), day),
+        UpdateExpression: `SET #ttl = :ttl ADD ${adds.join(", ")}`,
+        ExpressionAttributeNames: names,
+        ExpressionAttributeValues: values,
+      },
+    });
+    bytes += 400;
+    writes.push({
+      Update: {
+        TableName: d.table,
+        Key: primary(
+          projectBucketKey(projectId, projectStatsShard(issueId as never)),
+          day,
+        ),
         UpdateExpression: `SET #ttl = :ttl ADD ${adds.join(", ")}`,
         ExpressionAttributeNames: names,
         ExpressionAttributeValues: values,
@@ -362,7 +398,53 @@ export function statsRepository(d: Driver): IssueStatsRepo {
       };
       return page;
     },
-    /** Buckets carry a TTL; there is no project-wide index of them, so nothing to sweep. */
+    async projectSeries(projectId, range) {
+      assertStatsRange([], range);
+      const from = Date.parse(range.from),
+        to = Date.parse(range.to);
+      if (to <= from) return [];
+      const first = range.from.slice(0, 10);
+      const last = new Date(to - 1).toISOString().slice(0, 10);
+      const sums = new Map<string, number>();
+      await Promise.all(
+        projectBucketKeys(projectId).map(async (pk) => {
+          let start: Item | undefined;
+          do {
+            const page = await d.request("Query", {
+              TableName: d.table,
+              ConsistentRead: true,
+              KeyConditionExpression:
+                "PK = :pk AND SK BETWEEN :first AND :last",
+              ExpressionAttributeValues: {
+                ":pk": s(pk),
+                ":first": s(first),
+                ":last": s(last),
+              },
+              ...(start ? { ExclusiveStartKey: start } : {}),
+            });
+            for (const item of (page.Items ?? []) as Item[]) {
+              const day = item.SK?.S;
+              if (!day) continue;
+              for (let h = 0; h < 24; h++) {
+                const n = Number(
+                  item[`h${String(h).padStart(2, "0")}`]?.N ?? 0,
+                );
+                if (!n) continue;
+                const hour = `${day}T${String(h).padStart(2, "0")}:00:00.000Z`;
+                if (hour >= range.from && hour < range.to)
+                  sums.set(hour, (sums.get(hour) ?? 0) + n);
+              }
+            }
+            start = page.LastEvaluatedKey as Item | undefined;
+          } while (start);
+        }),
+      );
+      return [...sums]
+        .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+        .map(([hour, count]) => ({ hour: hour as Timestamp, count }));
+    },
+    /** Buckets (per-issue and the project shards) carry a TTL; there is no project-wide index
+     * of them, so nothing to sweep: `expiry` is "ttl" and this is a bounded no-op. */
     async deleteBefore() {
       return { deleted: 0, hasMore: false };
     },

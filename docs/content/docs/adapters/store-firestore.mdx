@@ -42,13 +42,23 @@ store: firestoreStore({ projectId: "my-project", location: "europe-west1" }),
 
 Queries run on composite indexes that the stack creates. A query without an index is rejected, never scanned.
 
+## Statistics layout
+
+Per-issue hourly buckets live in `statsHours` under each issue. The project-wide event count over time (`projectSeries`)
+lives in `statsProjectHours` under the project: one document per (shard, hour), named `<shard>|<hour>`, with `shard`,
+`hour`, `count` and `expiresAt`. An event adds to shard `projectStatsShard(issueId)` (16 shards), in the same
+transaction as its per-issue bucket, because Firestore sustains only about one write per second per document. Reading
+sums the shards with one range query on `hour` (no composite index). Both collections expire through TTL, so the
+retention sweep has nothing to delete; purging a project's issues also removes its `statsProjectHours` documents.
+A full group of ten events in ten distinct hours now needs 109 writes (99 before).
+
 ## What the infra descriptor provisions
 
 The `firestore` module for Google ([`infra/modules/google/firestore`](https://github.com/moriyoshi/errtraq/tree/main/infra/modules/google/firestore), purpose `store`) creates:
 
 - the database, in the location you chose;
 - the composite indexes the store's queries need, and single-field exemptions for fields that must not be indexed;
-- TTL policies on `statsHours.expiresAt` and `kv.expireAt`. Firestore deletes expired documents up to a day late; reads
+- TTL policies on `statsHours.expiresAt`, `statsProjectHours.expiresAt` and `kv.expireAt`. Firestore deletes expired documents up to a day late; reads
   check the expiry themselves.
 
 It outputs the database id, the project id and IAM policy documents. Firestore cannot narrow access by key prefix, so

@@ -65,11 +65,11 @@ Pick exactly one project in each query: Errtraq answers one project at a time.
 | --- | --- |
 | **Issues** | The project's issues, at most 100 (the query's limit is honoured below that). The query takes `is:unresolved`, `is:resolved` or `is:ignored` and, on stores with a text index, free text. The dashboard's time range keeps issues **last seen** in it; Sentry keeps issues that had events in it, so an issue first seen before the range and still active after it is left out here. An environment filter is refused: Errtraq issues carry no environment. |
 | **Events** | The project's events in the time range, newest first (or oldest with ascending `timestamp`), at most 100. The query takes the issue page's filter grammar (`level:error`, `environment:production`, `release:1.*`, tags, `!key:value` or `key:!value`) plus `issue:<id>`; the environment picker works. Columns: `id`, `title`, `message`, `timestamp`, `level`, `environment`, `release`, `issue`, `project`, `project.id`, `culprit`, `platform`, `event.type`, and any tag as `tags[key]` or its bare key. Aggregates such as `count()`, `user.*` columns and sorts other than `timestamp` are refused. |
-| **Events Stats** | `count()` **per issue**, from the per-issue hourly counters (stores with issue statistics): group by `issue` (series named by issue id) or `title`, the top 1 to 10 issues by count in the range, or one issue with `issue:<id>` and no group-by. Buckets are whole hours or longer: a shorter interval is widened. At most 31 days. A project-wide total (no group-by), other y-axes, other filters and environments are refused. |
+| **Events Stats** | `count()` **per issue**, from the per-issue hourly counters (stores with issue statistics): group by `issue` (series named by issue id) or `title`, the top 1 to 10 issues by count in the range, or one issue with `issue:<id>` and no group-by. With no group-by and no query it is the **project-wide total** as one series, from a sharded project counter that counts events recorded since the version that introduced it (earlier events are not in it). Buckets are whole hours or longer: a shorter interval is widened. At most 31 days. Other y-axes, other filters and environments are refused. |
 | Spans, Metrics, Stats | Not available: Errtraq stores no spans, sessions or usage outcomes. |
 
-A refused query shows Errtraq's reason in the panel, for example "A project-wide count is not supported; group by
-issue, or query one issue with issue:&lt;id&gt;". Nothing is answered approximately.
+A refused query shows Errtraq's reason in the panel, for example "Event counts take no filter but
+issue:&lt;id&gt;". Nothing is answered approximately.
 
 ### Example dashboard
 
@@ -220,7 +220,7 @@ query text).
 | --- | --- |
 | **Issues** | A table: id, title, culprit, level, status, count, first and last seen, link. The query takes `is:unresolved`, `is:resolved`, `is:ignored` and, on stores with a text index, free text. Sorted by last seen, first seen or count; up to 1000 rows. By default only issues **last seen** in the dashboard's time range; "Any time" lists them regardless. |
 | **Events** | A table of the chosen columns (event fields such as `timestamp`, `title`, `level`, `environment`, `release`, `issue`, or tag keys) for the events in the time range, newest first, up to 100. The query takes the issue page's filter grammar plus `issue:<id>`. |
-| **Event counts** | A time series per issue: the top 1 to 10 issues by events in the range (series named by issue id or title), or one issue with `issue:<id>`. Hourly buckets or wider, at most 31 days. Use it for graphs, thresholds and alert rules (for example, a reduce and a threshold expression on the sum). |
+| **Event counts** | A time series per issue: the top 1 to 10 issues by events in the range (series named by issue id or title), one issue with `issue:<id>`, or the whole project with no group-by and no query. Hourly buckets or wider, at most 31 days. Use it for graphs, thresholds and alert rules (for example, a reduce and a threshold expression on the sum). |
 
-What Errtraq cannot answer exactly (a project-wide count, another aggregate, an unsupported filter) is refused, and
+What Errtraq cannot answer exactly (another aggregate, an unsupported filter) is refused, and
 the panel shows Errtraq's reason.

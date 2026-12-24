@@ -6,6 +6,7 @@ import {
   normalizeEvent,
   type Occurrence,
   type ProjectId,
+  projectStatsShard,
   type RecordInput,
   type StoredEvent,
   type Timestamp,
@@ -97,6 +98,19 @@ const series = async (
   return result[0]?.buckets.map((b) => [b.hour, b.count]);
 };
 
+const projectTotal = async (
+  store: ActiveStore,
+  from: Timestamp,
+  to: Timestamp,
+  projectId: ProjectId = project,
+) =>
+  (
+    await (store.stats as NonNullable<ActiveStore["stats"]>).projectSeries(
+      projectId,
+      { from, to },
+    )
+  ).map((b) => [b.hour, b.count]);
+
 /** Hourly counts and tag facets (UI-d). Capability-gated: a store declaring false only has to reject. */
 export function issueStatsContract(factory: Factory<ActiveStore>): void {
   describe("issue statistics", () => {
@@ -133,6 +147,10 @@ export function issueStatsContract(factory: Factory<ActiveStore>): void {
         if (!hasMore) break;
       }
       expect(await series(store, issue, at(0), at(2))).toEqual([]);
+      // The project-wide counters go with the project's issues.
+      expect(
+        await store.stats.projectSeries(project, { from: at(0), to: at(2) }),
+      ).toEqual([]);
       expect(await store.stats.tagFacets(project, issue, { limit: 5 })).toEqual(
         [],
       );
@@ -147,6 +165,12 @@ export function issueStatsContract(factory: Factory<ActiveStore>): void {
       expect(
         await series(store, otherIssue, at(0), at(2), otherProject),
       ).toEqual([[at(1), 1]]);
+      expect(
+        await store.stats.projectSeries(otherProject, {
+          from: at(0),
+          to: at(2),
+        }),
+      ).toEqual([{ hour: at(1), count: 1 }]);
       expect(
         await allValues(store, otherIssue, "browser.name", 10, otherProject),
       ).toEqual([{ value: "Firefox", count: 1 }]);
@@ -199,10 +223,14 @@ export function issueStatsContract(factory: Factory<ActiveStore>): void {
         return;
       }
       if (!store.stats) return;
-      if (!caps.issueStats)
+      if (!caps.issueStats) {
         await expect(
           store.stats.series(project, [], { from: at(0), to: at(1) }),
         ).rejects.toBeInstanceOf(UnsupportedQueryError);
+        await expect(
+          store.stats.projectSeries(project, { from: at(0), to: at(1) }),
+        ).rejects.toBeInstanceOf(UnsupportedQueryError);
+      }
       if (!caps.tagFacets) {
         await expect(
           store.stats.tagFacets(project, "i" as IssueId, { limit: 5 }),
@@ -723,6 +751,184 @@ export function issueStatsContract(factory: Factory<ActiveStore>): void {
       expect(await series(store, "st-d", at(0), at(24), otherProject)).toEqual([
         [at(1), 1],
       ]);
+    });
+
+    // Project-wide hourly total (`projectSeries`). `deleteBefore` specification: `deleted`
+    // counts per-issue buckets only (project buckets are NOT counted, so the numbers of the
+    // per-issue contract stay valid), the same call removes the project buckets with
+    // hour < cutoff, and `hasMore: false` means those are gone too.
+    describe("project-wide series", () => {
+      /** Issue ids that fall into at least two distinct shards of the project counter. */
+      const issuesInDistinctShards = (): string[] => {
+        const byShard = new Map<number, string>();
+        for (let i = 0; byShard.size < 3 && i < 1000; i++) {
+          const id = `pw-${i}`;
+          const shard = projectStatsShard(id as IssueId);
+          if (!byShard.has(shard)) byShard.set(shard, id);
+        }
+        return [...byShard.values()];
+      };
+
+      it("equals the per-issue series summed over every issue, across shards", async () => {
+        const store = await factory();
+        if (!store.capabilities.issueStats || !store.stats) return;
+        const ids = issuesInDistinctShards();
+        expect(
+          new Set(ids.map((id) => projectStatsShard(id as IssueId))).size,
+        ).toBeGreaterThan(1);
+        let n = 0;
+        for (const [i, id] of ids.entries()) {
+          await put(store, input(id, at(1, i), {}, `pw-e${n++}`));
+          await put(store, input(id, at(1, 50 + i), {}, `pw-e${n++}`));
+          await put(store, input(id, at(3 + i), {}, `pw-e${n++}`));
+        }
+        const total = await projectTotal(store, at(0), at(24));
+        expect(total).toEqual([
+          [at(1), ids.length * 2],
+          ...ids.map((_, i) => [at(3 + i), 1]),
+        ]);
+        const sum = new Map<string, number>();
+        const rows = await store.stats.series(project, ids as IssueId[], {
+          from: at(0),
+          to: at(24),
+        });
+        for (const row of rows)
+          for (const b of row.buckets)
+            sum.set(b.hour, (sum.get(b.hour) ?? 0) + b.count);
+        expect(total).toEqual([...sum].sort((a, b) => (a[0] < b[0] ? -1 : 1)));
+        // [from, to) on the hour start.
+        expect(await projectTotal(store, at(1), at(2))).toEqual([
+          [at(1), ids.length * 2],
+        ]);
+        expect(await projectTotal(store, at(1), at(1))).toEqual([]);
+        expect(await projectTotal(store, at(40), at(60))).toEqual([]);
+      });
+
+      it("ignores duplicates, also inside a group, and counts a group once", async () => {
+        const store = await factory();
+        if (!store.capabilities.issueStats) return;
+        const a = input("pw-d", at(1, 10), {}, "pwd1");
+        await put(store, a);
+        await put(store, a);
+        expect(await projectTotal(store, at(0), at(24))).toEqual([[at(1), 1]]);
+        if (!store.capabilities.recordEvents) return;
+        const g = [
+          input("pw-g", at(2), {}, "pwg1"),
+          input("pw-g", at(2, 5), {}, "pwg2"),
+        ];
+        await store.recordEvents([...g, g[0] as RecordInput]);
+        expect(await projectTotal(store, at(0), at(24))).toEqual([
+          [at(1), 1],
+          [at(2), 2],
+        ]);
+        // A group of only duplicates, and a mixed group, add only the new events.
+        await store.recordEvents(g);
+        await store.recordEvents([
+          g[1] as RecordInput,
+          input("pw-g", at(2, 9), {}, "pwg3"),
+        ]);
+        expect(await projectTotal(store, at(0), at(24))).toEqual([
+          [at(1), 1],
+          [at(2), 3],
+        ]);
+      });
+
+      it("adds nothing when a group is rejected", async () => {
+        const store = await factory();
+        if (!store.capabilities.issueStats || !store.capabilities.recordEvents)
+          return;
+        const good = input("pw-r", at(1), {}, "pwr1");
+        const bad = input("pw-r", at(1), {}, "pwr2");
+        bad.occurrence = { ...bad.occurrence, fingerprint: "other" };
+        await expect(store.recordEvents([good, bad])).rejects.toThrow();
+        expect(await projectTotal(store, at(0), at(24))).toEqual([]);
+      });
+
+      it("does not leak across projects and survives event deletion", async () => {
+        const store = await factory();
+        if (!store.capabilities.issueStats) return;
+        await put(store, input("pw-x", at(1), {}, "pwx1"));
+        await put(store, input("pw-x", at(1), {}, "pwx2", otherProject));
+        await put(store, input("pw-y", at(1), {}, "pwx3", otherProject));
+        expect(await projectTotal(store, at(0), at(24))).toEqual([[at(1), 1]]);
+        expect(await projectTotal(store, at(0), at(24), otherProject)).toEqual([
+          [at(1), 2],
+        ]);
+        await store.events.deleteBatch(project, ["pwx1"] as EventId[]);
+        expect(await projectTotal(store, at(0), at(24))).toEqual([[at(1), 1]]);
+      });
+
+      it("is exact under concurrent groups of several issues", async () => {
+        const store = await factory();
+        if (!store.capabilities.issueStats || !store.capabilities.recordEvents)
+          return;
+        const ids = issuesInDistinctShards();
+        const groups = ids.flatMap((id, k) =>
+          Array.from({ length: 3 }, (_, g) =>
+            Array.from({ length: 5 }, (_, i) =>
+              input(id, at(i % 2), {}, `pwc-${k}-${g}-${i}`),
+            ),
+          ),
+        );
+        await Promise.all(groups.map((g) => store.recordEvents(g)));
+        const total = (await projectTotal(store, at(0), at(24))).reduce(
+          (n, [, c]) => n + (c as number),
+          0,
+        );
+        expect(total).toBe(ids.length * 15);
+      });
+
+      it("rejects a range over 31 days, a reversed range and non-canonical bounds", async () => {
+        const store = await factory();
+        if (!store.capabilities.issueStats || !store.stats) return;
+        const edge = new Date(base + 31 * DAY).toISOString() as Timestamp;
+        const over = new Date(base + 31 * DAY + 1).toISOString() as Timestamp;
+        await expect(
+          store.stats.projectSeries(project, { from: at(0), to: edge }),
+        ).resolves.toEqual([]);
+        await expect(
+          store.stats.projectSeries(project, { from: at(0), to: over }),
+        ).rejects.toBeInstanceOf(RangeError);
+        await expect(
+          store.stats.projectSeries(project, { from: at(2), to: at(1) }),
+        ).rejects.toBeInstanceOf(RangeError);
+        await expect(
+          store.stats.projectSeries(project, {
+            from: "yesterday" as Timestamp,
+            to: at(1),
+          }),
+        ).rejects.toBeInstanceOf(RangeError);
+      });
+
+      it("deleteBefore removes project buckets older than the cutoff, counting per-issue buckets only", async () => {
+        const store = await factory();
+        if (!store.capabilities.issueStats || !store.stats) return;
+        await put(store, input("pw-k", at(1), {}, "pwk1"));
+        await put(store, input("pw-k", at(40), {}, "pwk2"));
+        await put(store, input("pw-l", at(70), {}, "pwk3"));
+        await put(store, input("pw-k", at(1), {}, "pwk4", otherProject));
+        let deleted = 0;
+        for (let more = true; more; ) {
+          const r = await store.stats.deleteBefore(project, at(48), {
+            limit: 1,
+          });
+          deleted += r.deleted;
+          more = r.hasMore;
+        }
+        if (store.stats.expiry === "explicit") {
+          // Two per-issue buckets (at(1), at(40)); the project buckets are not counted.
+          expect(deleted).toBe(2);
+          expect(await projectTotal(store, at(0), at(100))).toEqual([
+            [at(70), 1],
+          ]);
+        } else {
+          expect((await projectTotal(store, at(48), at(100))).length).toBe(1);
+        }
+        // Other projects are untouched.
+        expect(await projectTotal(store, at(0), at(24), otherProject)).toEqual([
+          [at(1), 1],
+        ]);
+      });
     });
   });
 }

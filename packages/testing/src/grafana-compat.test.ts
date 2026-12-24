@@ -297,6 +297,51 @@ describe("Grafana's Sentry data source", () => {
       );
     });
 
+    it("draws the project-wide total as one series, the sum of the issues", async () => {
+      const t = await setup();
+      for (const extra of ["&yAxis=count()", "&field=count()", ""]) {
+        const response = await stats(t, extra);
+        expect(response.status, extra).toBe(200);
+        const body = (await response.json()) as Series;
+        const one = (await (
+          await stats(t, "&yAxis=count()&query=issue:issue-1")
+        ).json()) as Series;
+        const two = (await (
+          await stats(t, "&yAxis=count()&query=issue:issue-2")
+        ).json()) as Series;
+        expect(body.order).toBeUndefined();
+        expect(body.data.map(([time]) => time)).toEqual(
+          one.data.map(([time]) => time),
+        );
+        expect(body.data.map(([, [cell]]) => cell.count)).toEqual(
+          one.data.map(
+            ([, [cell]], i) => cell.count + (two.data[i]?.[1][0]?.count ?? 0),
+          ),
+        );
+        expect(body.data.reduce((sum, [, [cell]]) => sum + cell.count, 0)).toBe(
+          2,
+        );
+      }
+    });
+
+    it("answers zero buckets on the same timestamps for a project-wide range without events", async () => {
+      const t = await setup();
+      const now = Date.parse(t.clock.now());
+      const start = new Date(now - 10 * 86_400_000).toISOString();
+      const end = new Date(now - 10 * 86_400_000 + 3 * 3600_000).toISOString();
+      const response = await t.get(
+        `/api/0/organizations/org/events-stats/?yAxis=count()&start=${start}&end=${end}&project=${t.boot.project.id}`,
+      );
+      expect(response.status).toBe(200);
+      const body = (await response.json()) as Series;
+      expect(body.data.length).toBeGreaterThanOrEqual(3);
+      expect(
+        body.data.every(
+          ([time, [cell]]) => time % 3600 === 0 && cell.count === 0,
+        ),
+      ).toBe(true);
+    });
+
     it("answers no series for a range without events", async () => {
       const t = await setup();
       const now = Date.parse(t.clock.now());
@@ -312,7 +357,9 @@ describe("Grafana's Sentry data source", () => {
     it("refuses what it cannot count exactly, with a detail", async () => {
       const t = await setup();
       for (const extra of [
-        "&yAxis=count()",
+        "&yAxis=count_unique(user)",
+        "&yAxis=count()&environment=production",
+        "&yAxis=count()&query=level:error",
         "&field=count()&field=issue&yAxis=count_unique(user)",
         "&field=count()&field=issue&field=release&yAxis=count()",
         "&field=count()&field=issue&yAxis=count()&environment=production",
@@ -327,8 +374,10 @@ describe("Grafana's Sentry data source", () => {
         ).toBe("string");
       }
       expect((await stats(t, "&field=issue", 32 * 24)).status).toBe(400);
+      expect((await stats(t, "&yAxis=count()", 32 * 24)).status).toBe(400);
       (t.store.capabilities as { issueStats: boolean }).issueStats = false;
       expect((await stats(t, "&field=issue")).status).toBe(400);
+      expect((await stats(t, "&yAxis=count()")).status).toBe(400);
     });
   });
 });

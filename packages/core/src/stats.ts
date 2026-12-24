@@ -1,4 +1,4 @@
-import type { ProjectId, StoredEvent, Timestamp } from "./domain.js";
+import type { IssueId, ProjectId, StoredEvent, Timestamp } from "./domain.js";
 import { toTimestamp } from "./domain.js";
 import { truncateIndexedText } from "./identifier-limits.js";
 import type { ActiveStore } from "./ports.js";
@@ -40,6 +40,25 @@ export const MAX_STATS_ISSUES = 100;
 export const MAX_FACET_TOP_VALUES = 10;
 export const HOUR_MS = 3_600_000;
 export const DAY_MS = 86_400_000;
+
+/** Number of shards of the project-wide hourly counter (see `projectStatsShard`). */
+export const PROJECT_STATS_SHARDS = 16;
+
+/**
+ * Shard (0..PROJECT_STATS_SHARDS-1) of the project-wide hourly counter that an issue's events
+ * add to: FNV-1a 32-bit over the UTF-8 bytes of the issue id, modulo the shard count. Stable
+ * across processes and versions, so every adapter and every writer agrees. Spreading a
+ * project's events over shards keeps one hot project from funnelling every event into a
+ * single row, document or item; reads sum the shards.
+ */
+export function projectStatsShard(issueId: IssueId): number {
+  let hash = 0x811c9dc5;
+  for (const byte of new TextEncoder().encode(issueId)) {
+    hash ^= byte;
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return (hash >>> 0) % PROJECT_STATS_SHARDS;
+}
 
 /** Start of the UTC hour containing the timestamp. */
 export function hourStart(value: string): Timestamp {

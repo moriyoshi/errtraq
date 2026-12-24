@@ -417,6 +417,29 @@ export interface IssueStatsRepo {
     range: { from: Timestamp; to: Timestamp },
   ): Promise<IssueStatsSeries[]>;
   /**
+   * The project-wide total: non-zero hourly buckets of ALL events of the project with
+   * `from <= hour < to`, ascending by hour. The same range rules as `series` (a range over
+   * 31 days, `from > to` or a non-canonical timestamp rejects with RangeError; no issue limit
+   * applies).
+   *
+   * Written in the same atomic operation as the per-issue bucket: a new event adds exactly one
+   * to its UTC `receivedAt` hour; a duplicate event (also inside one group) adds nothing. Like
+   * the per-issue buckets these are all-time insertion counts, never decremented by deletion,
+   * archival or erasure, so for any range the result equals the per-issue series summed over
+   * every issue of the project. Hourly buckets are kept 31 days and removed by `deleteBefore`
+   * together with the per-issue ones. Events recorded before a store gained this feature have
+   * no project counts. Read-after-write consistent like `series`. Rejects with
+   * UnsupportedQueryError when `capabilities.issueStats` is false.
+   *
+   * Contention: no store may funnel every event of a project into one row, document or item.
+   * The counter is sharded: an event adds to shard `projectStatsShard(issueId)` of its hour
+   * (`PROJECT_STATS_SHARDS` = 16, from core) and this method sums the shards.
+   */
+  projectSeries(
+    projectId: ProjectId,
+    range: { from: Timestamp; to: Timestamp },
+  ): Promise<StatsBucket[]>;
+  /**
    * For each allow-listed key that has values (allow-list order): its top `limit` (1..10)
    * values by count descending then value ascending (UTF-8 byte order), with the key's
    * distinct-value and total counts. Never scans every value.
@@ -435,7 +458,10 @@ export interface IssueStatsRepo {
     options?: { cursor?: Cursor; limit?: number },
   ): Promise<Page<FacetValueCount>>;
   /** Housekeeping for the retention cron: delete one project's hourly buckets with
-   * `hour < cutoff`, at most `limit` per call. Facet counters are never deleted. */
+   * `hour < cutoff`, at most `limit` per call. Facet counters are never deleted. `deleted`
+   * counts per-issue buckets only; the project-wide buckets (see `projectSeries`) with
+   * `hour < cutoff` are removed by the same call but are not counted, and `hasMore: false`
+   * means they are gone too. */
   deleteBefore(
     projectId: ProjectId,
     cutoff: Timestamp,

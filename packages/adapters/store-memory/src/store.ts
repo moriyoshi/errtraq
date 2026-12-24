@@ -70,6 +70,8 @@ export class MemoryActiveStore implements ActiveStore {
   readonly kv: KV;
   /** project|issue -> UTC hour start -> count. */
   private hourly = new Map<string, Map<string, number>>();
+  /** project -> UTC hour start -> count of all the project's events (unsharded: one process). */
+  private projectHourly = new Map<string, Map<string, number>>();
   /** project|issue|key -> value -> count. */
   private facets = new Map<string, Map<string, number>>();
   private orgs = new Map<string, Org>();
@@ -213,10 +215,15 @@ export class MemoryActiveStore implements ActiveStore {
         compareKeys([a.id], [b.id]);
       if (family === "issues") {
         // The row map is keyed by (project, fingerprint); statistics by (project, issue id).
-        for (const [rowKey, issue] of [...this.issueRows]
+        // The project-wide counters go with the last issue row (the family's last deleter), so a
+        // bounded purge leaves them until every issue is gone and no extra row is counted.
+        const issueRows = [...this.issueRows]
           .filter(([, row]) => row.projectId === projectId)
-          .sort(([, a], [, b]) => compareKeys([a.id], [b.id])))
+          .sort(([, a], [, b]) => compareKeys([a.id], [b.id]));
+        for (const [index, [rowKey, issue]] of issueRows.entries())
           rows.push(() => {
+            if (index === issueRows.length - 1)
+              this.projectHourly.delete(projectId);
             this.hourly.delete(this.key(projectId, issue.id));
             for (const facet of [...this.facets.keys()]) {
               const [p, i] = JSON.parse(facet) as string[];
@@ -360,6 +367,11 @@ export class MemoryActiveStore implements ActiveStore {
     for (const { hour, count } of increments.hours)
       hours.set(hour, (hours.get(hour) ?? 0) + count);
     this.hourly.set(issue, hours);
+    const total =
+      this.projectHourly.get(event.projectId) ?? new Map<string, number>();
+    for (const { hour, count } of increments.hours)
+      total.set(hour, (total.get(hour) ?? 0) + count);
+    this.projectHourly.set(event.projectId, total);
     for (const { key, value, count } of increments.facets) {
       const id = this.key(event.projectId, event.issueId, key);
       const values = this.facets.get(id) ?? new Map<string, number>();
@@ -370,10 +382,11 @@ export class MemoryActiveStore implements ActiveStore {
   private snapshotStats(): [
     Map<string, Map<string, number>>,
     Map<string, Map<string, number>>,
+    Map<string, Map<string, number>>,
   ] {
     const clone = (m: Map<string, Map<string, number>>) =>
       new Map([...m].map(([k, v]) => [k, new Map(v)]));
-    return [clone(this.hourly), clone(this.facets)];
+    return [clone(this.hourly), clone(this.facets), clone(this.projectHourly)];
   }
   private createStats(enabled: boolean): IssueStatsRepo {
     const unsupported = () => {
@@ -402,6 +415,14 @@ export class MemoryActiveStore implements ActiveStore {
           out.push({ issueId, buckets });
         }
         return out;
+      },
+      projectSeries: async (projectId, range) => {
+        if (!enabled) unsupported();
+        assertStatsRange([], range);
+        return [...(this.projectHourly.get(projectId) ?? [])]
+          .filter(([hour]) => hour >= range.from && hour < range.to)
+          .map(([hour, count]) => ({ hour: hour as never, count }))
+          .sort((a, b) => compareUtf8(a.hour, b.hour));
       },
       tagFacets: async (projectId, issueId, options) => {
         if (!enabled) unsupported();
@@ -438,6 +459,10 @@ export class MemoryActiveStore implements ActiveStore {
         const limit = options?.limit ?? 500;
         let deleted = 0;
         let more = false;
+        // Project-wide buckets are removed in full and are not counted in `deleted`.
+        const total = this.projectHourly.get(projectId);
+        for (const hour of [...(total?.keys() ?? [])])
+          if (hour < cutoff) total?.delete(hour);
         for (const [id, hours] of this.hourly) {
           if (JSON.parse(id)[0] !== projectId) continue;
           for (const hour of [...hours.keys()].sort()) {
@@ -498,7 +523,7 @@ export class MemoryActiveStore implements ActiveStore {
     } catch (error) {
       this.issueRows = oldIssues;
       this.eventRows = oldEvents;
-      [this.hourly, this.facets] = oldStats;
+      [this.hourly, this.facets, this.projectHourly] = oldStats;
       throw error;
     }
   };

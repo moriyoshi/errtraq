@@ -100,7 +100,7 @@ describe("DynamoDB recordEvent", () => {
     ).rejects.toBeInstanceOf(RecordGroupTooLarge);
     expect(writes).toBe(0);
   });
-  it("fits the widest group in one transaction: 88 actions for ten events on ten days", async () => {
+  it("fits the widest group in one transaction: 98 actions for ten events on ten days", async () => {
     const transactions: Array<{
       TransactItems: Array<Record<string, unknown>>;
     }> = [];
@@ -157,7 +157,8 @@ describe("DynamoDB recordEvent", () => {
     });
     await store.recordEvents(group);
     const [tx] = transactions;
-    // 10 events + issue + pointer + 10 day items + 65 values (5 levels, 6 keys x 10) + totals.
+    // 10 events + issue + pointer + 10 day items + 10 project shard day items (one shard: the
+    // group is single-issue) + 65 values (5 levels, 6 keys x 10) + totals = 98 <= 100.
     const kinds = (tx?.TransactItems ?? []).map((item) => {
       const op = Object.keys(item)[0] as string;
       const key = item[op] as {
@@ -169,10 +170,20 @@ describe("DynamoDB recordEvent", () => {
     const count = (prefix: string) =>
       kinds.filter((k) => k.endsWith(prefix)).length;
     expect(count("EV|")).toBe(10);
-    expect(count("HB|")).toBe(10);
+    expect(count("HB|")).toBe(20);
+    const hb = (tx?.TransactItems ?? [])
+      .map(
+        (item) =>
+          (item.Update as { Key?: { PK: { S: string } } } | undefined)?.Key?.PK
+            .S,
+      )
+      .filter((pk): pk is string => !!pk?.startsWith("HB|"));
+    const reserved = hb.filter((pk) => /\|~\d+$/.test(pk));
+    expect(reserved).toHaveLength(10);
+    expect(new Set(reserved).size).toBe(1);
     expect(count("FV|")).toBe(65);
     expect(count("FT|")).toBe(1);
-    expect(tx?.TransactItems).toHaveLength(10 + 1 + 1 + 10 + 65 + 1);
+    expect(tx?.TransactItems).toHaveLength(10 + 1 + 1 + 10 + 10 + 65 + 1);
     expect(tx?.TransactItems.length).toBeLessThanOrEqual(100);
   });
   it("removes only duplicate event puts after a real-shaped cancellation", async () => {
@@ -191,8 +202,8 @@ describe("DynamoDB recordEvent", () => {
       }
       writes++;
       if (writes === 1) {
-        // 2 events + issue + counters (one day item, the level value, the totals item).
-        expect(body.TransactItems).toHaveLength(6);
+        // 2 events + issue + counters (day item, project shard day item, level value, totals).
+        expect(body.TransactItems).toHaveLength(7);
         return Response.json(
           {
             __type: "TransactionCanceledException",
@@ -208,7 +219,7 @@ describe("DynamoDB recordEvent", () => {
           { status: 400 },
         );
       }
-      expect(body.TransactItems).toHaveLength(5);
+      expect(body.TransactItems).toHaveLength(6);
       expect(
         body.TransactItems[1].Update.ExpressionAttributeValues[":increment"].N,
       ).toBe("1");

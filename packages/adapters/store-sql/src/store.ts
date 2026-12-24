@@ -42,6 +42,7 @@ import {
 import { sql } from "kysely";
 import type { SqlStoreDialect } from "./dialect.js";
 import { sqlKv } from "./kv.js";
+import { PROJECT_STATS_IDS, projectStatsId } from "./project-stats.js";
 import { sqlPurge } from "./purge.js";
 import { migrate, type SqlDatabase } from "./schema.js";
 
@@ -337,17 +338,22 @@ export function createSqlStore({
     increments: StatsIncrements,
   ): Promise<void> {
     const where = { project_id: event.projectId, issue_id: event.issueId };
+    // The per-issue bucket and the project counter shard's bucket, in one upsert statement.
     if (increments.hours.length)
       await addCounters(
         trx,
         "issue_stats_hourly",
         ["project_id", "issue_id", "hour"],
         ["count"],
-        increments.hours.map(({ hour, count }) => ({
-          ...where,
-          hour,
-          count,
-        })),
+        increments.hours.flatMap(({ hour, count }) => [
+          { ...where, hour, count },
+          {
+            project_id: event.projectId,
+            issue_id: projectStatsId(event.issueId),
+            hour,
+            count,
+          },
+        ]),
       );
     if (!increments.facets.length) return;
     const existing = await trx
@@ -422,6 +428,22 @@ export function createSqlStore({
         issueId: id,
         buckets: (byIssue.get(id) ?? []) as never,
       }));
+    },
+    projectSeries: async (projectId, range) => {
+      assertStatsRange([], range);
+      const rows = await db
+        .selectFrom("issue_stats_hourly")
+        .select(["hour", sql<string | number>`sum(count)`.as("count")])
+        .where("project_id", "=", projectId)
+        .where("issue_id", "in", [...PROJECT_STATS_IDS])
+        .where("hour", ">=", range.from)
+        .where("hour", "<", range.to)
+        .groupBy("hour")
+        .orderBy("hour")
+        .execute();
+      return rows
+        .map((row) => ({ hour: String(row.hour), count: Number(row.count) }))
+        .filter((bucket) => bucket.count > 0) as never;
     },
     tagFacets: async (projectId, issueId, options) => {
       assertFacetLimit(options.limit);
@@ -502,16 +524,28 @@ export function createSqlStore({
       const limit = limitOf(options?.limit ?? 500);
       // MySQL cannot select from the table it deletes from nor use LIMIT in an IN subquery, but it
       // accepts a bounded single-table DELETE directly.
+      const reserved = sql.join(PROJECT_STATS_IDS.map((id) => sql`${id}`));
       const result =
         dialect.kind === "mysql"
-          ? await sql`delete from issue_stats_hourly where project_id = ${projectId} and hour < ${cutoff} order by hour, issue_id limit ${limit}`.execute(
+          ? await sql`delete from issue_stats_hourly where project_id = ${projectId} and hour < ${cutoff} and issue_id not in (${reserved}) order by hour, issue_id limit ${limit}`.execute(
               db,
             )
-          : await sql`delete from issue_stats_hourly where project_id = ${projectId} and (issue_id, hour) in (select issue_id, hour from issue_stats_hourly where project_id = ${projectId} and hour < ${cutoff} limit ${limit})`.execute(
+          : await sql`delete from issue_stats_hourly where project_id = ${projectId} and (issue_id, hour) in (select issue_id, hour from issue_stats_hourly where project_id = ${projectId} and hour < ${cutoff} and issue_id not in (${reserved}) limit ${limit})`.execute(
               db,
             );
       const deleted = Number(result.numAffectedRows ?? 0n);
-      return { deleted, hasMore: deleted >= limit };
+      // The project counter shards' expired buckets go in the same call, bounded by the same limit
+      // and not counted in `deleted`.
+      const projectResult =
+        dialect.kind === "mysql"
+          ? await sql`delete from issue_stats_hourly where project_id = ${projectId} and hour < ${cutoff} and issue_id in (${reserved}) order by hour, issue_id limit ${limit}`.execute(
+              db,
+            )
+          : await sql`delete from issue_stats_hourly where project_id = ${projectId} and (issue_id, hour) in (select issue_id, hour from issue_stats_hourly where project_id = ${projectId} and hour < ${cutoff} and issue_id in (${reserved}) limit ${limit})`.execute(
+              db,
+            );
+      const projectDeleted = Number(projectResult.numAffectedRows ?? 0n);
+      return { deleted, hasMore: deleted >= limit || projectDeleted >= limit };
     },
   };
   function validateGroup(group: readonly RecordInput[]): void {

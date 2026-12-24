@@ -978,6 +978,10 @@ exports[`gcp-firestore > generates Terraform for the google provider > main 1`] 
           "field": "expiresAt"
         },
         {
+          "collection": "statsProjectHours",
+          "field": "expiresAt"
+        },
+        {
           "collection": "kv",
           "field": "expireAt"
         }
@@ -1669,6 +1673,10 @@ exports[`gcp-firestore-archive > generates Terraform for the google provider > m
           "field": "expiresAt"
         },
         {
+          "collection": "statsProjectHours",
+          "field": "expiresAt"
+        },
+        {
           "collection": "kv",
           "field": "expireAt"
         }
@@ -2235,6 +2243,10 @@ exports[`gcp-firestore-bootstrap > generates Terraform for the google provider >
       "ttl_policies": [
         {
           "collection": "statsHours",
+          "field": "expiresAt"
+        },
+        {
+          "collection": "statsProjectHours",
           "field": "expiresAt"
         },
         {
@@ -2829,6 +2841,10 @@ exports[`gcp-firestore-per-topic > generates Terraform for the google provider >
       "ttl_policies": [
         {
           "collection": "statsHours",
+          "field": "expiresAt"
+        },
+        {
+          "collection": "statsProjectHours",
           "field": "expiresAt"
         },
         {
@@ -3453,6 +3469,10 @@ exports[`gcp-firestore-ui > generates Terraform for the google provider > main 1
       "ttl_policies": [
         {
           "collection": "statsHours",
+          "field": "expiresAt"
+        },
+        {
+          "collection": "statsProjectHours",
           "field": "expiresAt"
         },
         {
@@ -4092,6 +4112,10 @@ exports[`gcp-firestore-web > generates Terraform for the google provider > main 
       "ttl_policies": [
         {
           "collection": "statsHours",
+          "field": "expiresAt"
+        },
+        {
+          "collection": "statsProjectHours",
           "field": "expiresAt"
         },
         {

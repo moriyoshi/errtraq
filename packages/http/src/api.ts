@@ -1573,8 +1573,10 @@ export function createApiApp(options: {
   // only, from the per-issue hourly counters (capability `issueStats`). Grouped by `issue` (or
   // `title`), the top `topEvents` issues by count in the range, among those last seen since its
   // start; or one issue's series with `query=issue:<id>`. Buckets are whole hours or longer (a
-  // shorter `interval` is widened), at most 31 days. A project-wide total, another `yAxis`, any
-  // other filter or group-by is refused. The answer is Sentry's shape: per series
+  // shorter `interval` is widened), at most 31 days. With no group-by and no query it is the
+  // project-wide total (the sharded project counters; events before a store gained them are not
+  // counted), answered as one series like a single issue. Another `yAxis`, any other filter or
+  // group-by is refused. The answer is Sentry's shape: per series
   // `{ data: [[unixSeconds, [{ count }]], ...], order }`, every series on the same timestamps.
   app.get("/api/0/organizations/:org/events-stats", async (c) => {
     allowed(c, [
@@ -1626,10 +1628,8 @@ export function createApiApp(options: {
       throw new UnsupportedQueryError(
         "Event counts take no filter but issue:<id>",
       );
-    if (!single && !groupBy[0])
-      throw new UnsupportedQueryError(
-        "A project-wide count is not supported; group by issue, or query one issue with issue:<id>",
-      );
+    // No group-by and no issue filter: the project-wide total (sharded project counters).
+    const projectWide = !single && !groupBy[0];
     // The range: start (required, directly or through statsPeriod) to end (default now).
     const period = eventsPeriod(c);
     const nowMs = Date.parse(clock.now());
@@ -1658,7 +1658,9 @@ export function createApiApp(options: {
       throw new UnsupportedQueryError("topEvents must be 1 to 10");
     // Candidates: the one issue, or every issue last seen since the range began (bounded).
     let candidates: Issue[];
-    if (single) {
+    if (projectWide) {
+      candidates = [];
+    } else if (single) {
       const issue = await store.issues.get(p.id, single);
       if (!issue) return c.json({ detail: "Not found" }, 404);
       candidates = [issue];
@@ -1689,6 +1691,24 @@ export function createApiApp(options: {
       to: new Date(toMs).toISOString() as Timestamp,
     };
     const counts = new Map<IssueId, number[]>();
+    const bucketed = (rows: Array<{ hour: string; count: number }>) => {
+      const buckets = times.map(() => 0);
+      for (const { hour, count } of rows) {
+        const at = Date.parse(hour);
+        if (at < fromMs - (fromMs % HOUR_MS) || at >= toMs) continue;
+        const index = Math.floor((at - first) / step);
+        if (index >= 0 && index < buckets.length)
+          buckets[index] = (buckets[index] ?? 0) + count;
+      }
+      return buckets;
+    };
+    if (projectWide) {
+      // One series, the shape of a single-issue answer.
+      const buckets = bucketed(await stats.projectSeries(p.id, range));
+      return c.json({
+        data: times.map((t, i) => [t / 1000, [{ count: buckets[i] ?? 0 }]]),
+      });
+    }
     for (let i = 0; i < candidates.length; i += 100) {
       const rows = await stats.series(
         p.id,
@@ -1696,15 +1716,7 @@ export function createApiApp(options: {
         range,
       );
       for (const row of rows) {
-        const buckets = times.map(() => 0);
-        for (const { hour, count } of row.buckets) {
-          const at = Date.parse(hour);
-          if (at < fromMs - (fromMs % HOUR_MS) || at >= toMs) continue;
-          const index = Math.floor((at - first) / step);
-          if (index >= 0 && index < buckets.length)
-            buckets[index] = (buckets[index] ?? 0) + count;
-        }
-        counts.set(row.issueId, buckets);
+        counts.set(row.issueId, bucketed(row.buckets));
       }
     }
     const series = (issueId: IssueId) => {

@@ -120,7 +120,7 @@ describe("Firestore record index budget", () => {
       ),
     });
     expect(MAX_FACET_VALUE_CHARS).toBe(200);
-    expect(stats).toHaveLength(87);
+    expect(stats).toHaveLength(97);
     const docs = [
       ...Array.from({ length: 10 }, () => ({
         path: eventPath(project, eventId),

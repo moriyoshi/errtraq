@@ -16,7 +16,12 @@ import { purgeRepository } from "./purge.js";
 import { issueStatusPartition } from "./record-event.js";
 import type { Driver, Item } from "./repository-base.js";
 import { s } from "./repository-base.js";
-import { bucketKey, facetTotalsKey, facetValueKey } from "./stats.js";
+import {
+  bucketKey,
+  facetTotalsKey,
+  facetValueKey,
+  projectBucketKey,
+} from "./stats.js";
 
 /** An in-memory table that serves just what the purge issues and records every action. */
 function fakeTable() {
@@ -121,6 +126,10 @@ function seed(put: (item: Item) => void, project: string) {
   );
   put(row(bucketKey(project, ISSUE), "2026-01-01"));
   put(row(bucketKey(project, ISSUE), "2026-01-02"));
+  // Reserved project-counter shards: named by no issue, not counted by the issues family.
+  for (const shard of [0, 3, 15])
+    put(row(projectBucketKey(project, shard), "2026-01-01"));
+  put(row(projectBucketKey(project, 3), "2026-01-02"));
   for (const key of FACET_KEYS)
     put(row(facetValueKey(project, ISSUE, key), "v"));
   put(row(facetTotalsKey(project, ISSUE)));
@@ -272,6 +281,49 @@ describe("project purge key coverage", () => {
     expect(allowed).not.toContain("PROJECT|");
     // The neighbour's items are untouched.
     for (const key of neighbourRows) expect(table.rows.has(key)).toBe(true);
+  });
+
+  it("deletes the reserved project-counter partitions with the last issues call only", async () => {
+    const table = fakeTable();
+    seed(table.put, target);
+    const second = "issue-2";
+    table.put({
+      PK: s(issueKey(target, second)),
+      SK: s("DATA"),
+      data: s(JSON.stringify({ id: second, projectId: target })),
+      GSI4PK: s(issueStatusPartition(target, "unresolved")),
+      GSI4SK: s("b"),
+    });
+    const shardRows = () =>
+      [...table.rows.values()].filter((row) =>
+        row.PK?.S?.startsWith(`${partition("HB", target)}|~`),
+      ).length;
+    const purge = purgeRepository(table.driver);
+    expect(shardRows()).toBe(4);
+    expect(await purge.deleteFamily(target, "issues", { limit: 1 })).toEqual({
+      deleted: 1,
+      hasMore: true,
+    });
+    expect(shardRows()).toBe(4);
+    expect(await purge.deleteFamily(target, "issues", { limit: 1 })).toEqual({
+      deleted: 1,
+      hasMore: false,
+    });
+    expect(shardRows()).toBe(0);
+  });
+
+  it("deletes the project-counter partitions even when the project has no issue", async () => {
+    const table = fakeTable();
+    table.put({
+      PK: s(projectBucketKey(target, 7)),
+      SK: s("2026-01-01"),
+    });
+    const purge = purgeRepository(table.driver);
+    expect(await purge.deleteFamily(target, "issues", { limit: 5 })).toEqual({
+      deleted: 0,
+      hasMore: false,
+    });
+    expect(table.rows.size).toBe(0);
   });
 
   it("deletes a family's dependents before its primary row and a limit bounds the primary rows", async () => {

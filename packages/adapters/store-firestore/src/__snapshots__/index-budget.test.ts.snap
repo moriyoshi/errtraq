@@ -38,5 +38,11 @@ exports[`Firestore record index budget > accounts for the actual document fields
     "entries": 60,
     "maxEntry": 566,
   },
+  "statsProjectHours": {
+    "bytes": 27840,
+    "documents": 10,
+    "entries": 80,
+    "maxEntry": 359,
+  },
 }
 `;

@@ -247,6 +247,7 @@ exports[`the issuer role on aws > renders the issuer settings and the signer wir
           "publicUrl": "\${var.ISSUER_URL}"
         }
       },
+      "log_level": "info",
       "name": "aws-dynamodb-issuer",
       "protection": "production",
       "queue_triggers": {
@@ -1193,6 +1194,10 @@ exports[`the issuer role on gcp > renders the issuer settings and the signer wir
       "ttl_policies": [
         {
           "collection": "statsHours",
+          "field": "expiresAt"
+        },
+        {
+          "collection": "statsProjectHours",
           "field": "expiresAt"
         },
         {

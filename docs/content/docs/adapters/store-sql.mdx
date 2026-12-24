@@ -28,6 +28,13 @@ All five report `recordEvents`, `issueStats` and `tagFacets`, and `deleteStrateg
 | SQLite, PostgreSQL, D1, libSQL | no |
 | MySQL | yes, through a FULLTEXT index on the issue title and culprit (migration 11) |
 
+The hourly statistics live in the `issue_stats_hourly` table. Each recorded event adds to its issue's bucket and, in
+the same transaction (a single batch on D1), to the project-wide counter that `projectSeries` reads. The project
+counter is sharded over 16 rows per hour so concurrent events of one project do not all lock one row; the shard rows
+are kept in the same table under reserved issue ids (`_project_stats:00` to `_project_stats:15`, never valid issue
+ids), so no extra table or migration is needed. Retention (`deleteBefore`) and a project purge remove them with the
+per-issue buckets. A store created on an existing database has no project counts before its first new event.
+
 A store rejects a query it cannot serve with an index; it never scans. See [issue search](/docs/adapters#issue-search)
 for what the MySQL index accepts.
 

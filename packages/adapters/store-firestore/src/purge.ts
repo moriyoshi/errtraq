@@ -21,6 +21,7 @@ import {
   segment,
 } from "./base.js";
 import { issuePath, issuePointerPath } from "./issues.js";
+import { PROJECT_HOURS_COLLECTION } from "./stats.js";
 
 /** Project-scoped queries only: every one names a project parent or filters on `projectId`. */
 const projectParent = (projectId: string) => `projects/${segment(projectId)}`;
@@ -85,7 +86,7 @@ export function projectPurgeRepository(
   }
 
   async function issues(projectId: string, limit: number) {
-    return sweep(
+    const result = await sweep(
       { parent: projectParent(projectId), collection: "issues" },
       limit,
       async (page) => {
@@ -101,6 +102,14 @@ export function projectPurgeRepository(
         }
       },
     );
+    // The project-wide counters go once no issue is left (not counted in `deleted`); a call
+    // that finds no issues still removes them, so a crash here is repaired by the next call.
+    if (!result.hasMore)
+      await drain({
+        parent: projectParent(projectId),
+        collection: PROJECT_HOURS_COLLECTION,
+      });
+    return result;
   }
   async function bundles(projectId: string, limit: number) {
     return sweep(

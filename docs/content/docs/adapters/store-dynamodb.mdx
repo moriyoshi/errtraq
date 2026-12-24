@@ -37,6 +37,17 @@ The helper takes no other key. Region and credentials come from the Lambda platf
 | `lastSeenRangeOnOtherSort` | no. A last-seen range filter works only with the matching sort. |
 | `deleteStrategy` | `explicit`: erasure deletes items itself, not through a database feature. |
 
+### Statistics items
+
+Hourly event counts are kept per UTC day: one item per issue and day (`HB|<project>|<issue>`, sort key `YYYY-MM-DD`,
+attributes `h00` to `h23`). The project-wide count over time (`projectSeries`) uses the same item shape under a reserved
+issue segment, `HB|<project>|~<n>` with `n` from 0 to 15, chosen by a stable hash of the issue id, so one busy project
+never funnels its events into a single item. Every real key component is hex followed by `!`, so a `~` segment cannot
+collide with an issue. The shard item is updated in the same transaction as the per-issue bucket (one extra action per
+distinct day), and a read sums the 16 shards. Both kinds expire through the table's TTL (31 days after the day ends),
+so the retention sweep has nothing to delete, and a project purge deletes the 16 shard partitions with the issues. The
+reserved items live under the existing `HB|*` IAM prefix: no policy change.
+
 A query the table has no index for is rejected, never scanned. See [issue search](/docs/adapters#issue-search).
 
 ## What the infra descriptor provisions

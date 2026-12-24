@@ -186,7 +186,7 @@ These follow Sentry's Discover routes as far as Errtraq can answer them exactly.
 | Route | What it serves |
 | --- | --- |
 | `GET /api/0/organizations/{org}/events` | A table of events, newest first (`sort=-timestamp`, the default) or oldest first (`sort=timestamp`). `field` picks columns: `id`, `title`, `message`, `timestamp`, `level`, `environment`, `release`, `issue`, `issue.id`, `project`, `project.id`, `culprit`, `platform` and `event.type`, or a tag as `tags[key]`. At most 30 fields; no aggregates and no `user.*` columns. `query` takes the events grammar plus `issue:<id>`, and `environment` may repeat. One page of at most 100 rows. A filter that matches too few of the events it may examine is refused with a request to narrow the range. |
-| `GET /api/0/organizations/{org}/events-stats` | Event counts over time. Only `yAxis=count()` is supported, grouped by `issue` (or `title`), or for one issue with `query=issue:<id>`. Needs `start` or `statsPeriod`, a range of at most 31 days, an `interval` rounded up to whole hours (minimum 1h) and `topEvents` from 1 to 10. Needs a store with issue statistics. Environment filters are refused. |
+| `GET /api/0/organizations/{org}/events-stats` | Event counts over time. Only `yAxis=count()` is supported, grouped by `issue` (or `title`), for one issue with `query=issue:<id>`, or for the whole project with no group-by and no query (one series, from a sharded project counter that counts events recorded since the version that introduced it). Needs `start` or `statsPeriod`, a range of at most 31 days, an `interval` rounded up to whole hours (minimum 1h) and `topEvents` from 1 to 10. Needs a store with issue statistics. Environment filters are refused. |
 
 ## Sentry compatibility at a glance
 

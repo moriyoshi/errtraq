@@ -44,6 +44,8 @@ export {
   MAX_FACET_TOP_VALUES,
   MAX_FACET_VALUE_CHARS,
   MAX_STATS_ISSUES,
+  PROJECT_STATS_SHARDS,
+  projectStatsShard,
   STATS_RETENTION_DAYS,
   type StatsIncrements,
   statsCutoff,
